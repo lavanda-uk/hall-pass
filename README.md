@@ -22,6 +22,7 @@ Each classifier has its own page describing what it checks and every config opti
 |---|---|---|
 | [`path-category`](src/classifiers/path-category/README.md) | eligibility | Puts a PR in a named category when every changed file matches that category's allowed paths, for example `docs-only`. |
 | [`dependabot-safe`](src/classifiers/dependabot-safe/README.md) | eligibility | Qualifies Dependabot updates that only touch manifests and lockfiles and whose dependencies pass the configured rules, for example patch and minor bumps only. |
+| [`reversibility-policy`](src/classifiers/reversibility-policy/README.md) | eligibility | Qualifies agent PRs that declare a low reversibility class (for example `R0`), stay under a size cap and only touch allowed paths or newly added files, using the same rules as Clotho's R0 auto-merge policy. |
 
 There are no veto classifiers yet. [How it decides](#how-it-decides) explains the two kinds.
 
