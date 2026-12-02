@@ -36,3 +36,17 @@ classifiers:
     allowPreOneZero: false
     denyPackages: ["@apollo/*", "graphql"]
     allowedFiles: ["**/package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"]
+
+  # Low-risk agent PRs, by their declared reversibility class (Clotho's R0
+  # auto-merge policy). The PR body must declare e.g. "- **Class:** R0".
+  # reversibility-policy:
+  #   mode: shadow
+  #   category: r0
+  #   requiredClass: R0
+  #   branchPrefixes: ["agent/"]
+  #   authors: []                 # empty = any author
+  #   maxChangedLines: 200
+  #   allowedPaths: ["tests/**", "docs/**", "**/*.md"]
+  #   newFileGlobs: ["*.py"]      # newly added files only
+  #   protectedPaths: ["**/*.json", "Dockerfile", "docker-compose*.yml"]
+  #   denyStdlibShadowing: true   # refuse a new root-level json.py, os.py, ...
