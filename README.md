@@ -239,6 +239,8 @@ When Dependabot rebases its PR, the force-push dismisses the old approval, becau
 
 Dependabot writes no `update-type` for Docker tag updates, so they abstain with `no update-type` by default. Set `inferDockerUpdateType: true` in the `dependabot-safe` config (and add your Dockerfiles to `allowedFiles`) to infer the type from the old and new tags in Dependabot's commit message, for example `python 3.12-slim → 3.15-slim` is a minor update. It is opt-in, applies only to `<branchPrefix>docker/` branches, and fails closed: tags it can't compare with certainty still abstain. See the [classifier page](src/classifiers/dependabot-safe/README.md#docker-updates-inferdockerupdatetype).
 
+Dependabot also often writes no `update-type` for npm updates of indirect (lockfile-only) dependencies. Set `inferNpmUpdateType: true` to infer it from the old and new versions in the commit message, for example `terser 5.51.2 → 5.51.4` is a patch update. It is opt-in, applies only to `<branchPrefix>npm_and_yarn/` branches, accepts only strict `MAJOR.MINOR.PATCH` versions, and fails closed: anything else still abstains, and every other rule (`allowedUpdateTypes`, `allowPreOneZero`, `denyPackages`, `allowedFiles`) still applies. See the [classifier page](src/classifiers/dependabot-safe/README.md#npm-updates-infernpmupdatetype).
+
 ## Backtest
 
 The backtest replays the classifiers over a repo's merged PRs without writing anything to GitHub. Classifiers in `shadow` mode are judged as if they were `active`.
