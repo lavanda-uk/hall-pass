@@ -332,6 +332,85 @@ describe("dependabot-safe: inferDockerUpdateType", () => {
 });
 
 // ---------------------------------------------------------------------------
+// inferNpmUpdateType
+// ---------------------------------------------------------------------------
+
+describe("dependabot-safe: inferNpmUpdateType", () => {
+  // lavanda-uk/lavanda-backstage PR #49: an indirect npm update carries no update-type.
+  const terser = { name: "terser", version: "5.51.4", type: "indirect" };
+  const bumpsTerser = (from: string, to: string) =>
+    `Bumps [terser](https://github.com/terser/terser) from ${from} to ${to}.\n- [Changelog](https://github.com/terser/terser/blob/master/CHANGELOG.md)\n\n`;
+  const npmPr = (over: Partial<PrContext> = {}) =>
+    dependabotPr({
+      headRef: "dependabot/npm_and_yarn/backstage/terser-5.51.4",
+      commits: [commit([terser], {}, bumpsTerser("5.51.2", "5.51.4"))],
+      files: [modified("backstage/yarn.lock")],
+      ...over,
+    });
+  const npmCfg = (over: Record<string, unknown> = {}) =>
+    dependabotSafeConfigSchema.parse({
+      botLogins: ["dependabot[bot]"],
+      allowedCommitters: ["web-flow"],
+      branchPrefix: "dependabot/",
+      allowedUpdateTypes: ["version-update:semver-patch", "version-update:semver-minor"],
+      allowedFiles: ["**/yarn.lock", "**/package.json"],
+      ...over,
+    });
+  const verdict = (ctx: PrContext, c: ReturnType<typeof npmCfg>) => dependabotSafe.run(ctx, c);
+
+  it("on: the backstage #49 terser 5.51.2 → 5.51.4 update is eligible, marked inferred", async () => {
+    expect(await verdict(npmPr(), npmCfg({ inferNpmUpdateType: true }))).toEqual({
+      result: "eligible",
+      category: "dependabot-safe",
+      evidence: ["terser → 5.51.4 (semver-patch inferred, indirect)"],
+    });
+  });
+
+  it("off (the default): the same PR abstains with no update-type", async () => {
+    const v = await verdict(npmPr(), npmCfg());
+    expect(v.result).toBe("abstain");
+    expect(v.result === "abstain" && v.note).toContain("terser: no update-type");
+  });
+
+  it("on, but a docker/ branch: no npm inference, abstains", async () => {
+    const v = await verdict(npmPr({ headRef: "dependabot/docker/backstage/terser-5.51.4" }), npmCfg({ inferNpmUpdateType: true }));
+    expect(v.result).toBe("abstain");
+    expect(v.result === "abstain" && v.note).toContain("terser: no update-type");
+  });
+
+  it("inferDockerUpdateType alone does not infer on an npm_and_yarn/ branch", async () => {
+    const v = await verdict(npmPr(), npmCfg({ inferDockerUpdateType: true }));
+    expect(v.result === "abstain" && v.note).toContain("terser: no update-type");
+  });
+
+  it("on: an inferred major is still rejected by allowedUpdateTypes", async () => {
+    const ctx = npmPr({ commits: [commit([{ ...terser, version: "6.0.0" }], {}, bumpsTerser("5.51.2", "6.0.0"))] });
+    const v = await verdict(ctx, npmCfg({ inferNpmUpdateType: true }));
+    expect(v.result).toBe("abstain");
+    expect(v.result === "abstain" && v.note).toContain("terser: version-update:semver-major is not allowed");
+  });
+
+  it("on: an inferred patch to a 0.x version is still rejected with allowPreOneZero: false", async () => {
+    const ctx = npmPr({ commits: [commit([{ ...terser, version: "0.4.2" }], {}, bumpsTerser("0.4.1", "0.4.2"))] });
+    const v = await verdict(ctx, npmCfg({ inferNpmUpdateType: true, allowPreOneZero: false }));
+    expect(v.result).toBe("abstain");
+    expect(v.result === "abstain" && v.note).toContain("terser: 0.4.2 is pre-1.0");
+  });
+
+  it("on: a Dependabot-supplied update-type wins over the inferred one", async () => {
+    const supplied = { ...terser, updateType: "version-update:semver-major" };
+    const v = await verdict(npmPr({ commits: [commit([supplied], {}, bumpsTerser("5.51.2", "5.51.4"))] }), npmCfg({ inferNpmUpdateType: true }));
+    expect(v.result === "abstain" && v.note).toContain("terser: version-update:semver-major is not allowed");
+  });
+
+  it("on: a prerelease target can't be inferred and abstains", async () => {
+    const ctx = npmPr({ commits: [commit([{ ...terser, version: "5.52.0-beta.1" }], {}, bumpsTerser("5.51.2", "5.52.0-beta.1"))] });
+    const v = await verdict(ctx, npmCfg({ inferNpmUpdateType: true }));
+    expect(v.result === "abstain" && v.note).toContain("terser: no update-type");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Config, through parseConfig
 // ---------------------------------------------------------------------------
 
@@ -347,13 +426,19 @@ describe("dependabot-safe config", () => {
     const r = parseConfig(block(valid), registry);
     expect(r.kind).toBe("ok");
     const c = r.kind === "ok" ? r.config.classifiers.find((x) => x.classifier.id === "dependabot-safe") : undefined;
-    expect(c?.cfg).toMatchObject({ allowedCommitters: [], allowPreOneZero: false, denyPackages: [], inferDockerUpdateType: false });
+    expect(c?.cfg).toMatchObject({ allowedCommitters: [], allowPreOneZero: false, denyPackages: [], inferDockerUpdateType: false, inferNpmUpdateType: false });
   });
 
   it("inferDockerUpdateType: true parses", () => {
     const r = parseConfig(block(valid + "    inferDockerUpdateType: true\n"), registry);
     const c = r.kind === "ok" ? r.config.classifiers.find((x) => x.classifier.id === "dependabot-safe") : undefined;
     expect(c?.cfg).toMatchObject({ inferDockerUpdateType: true });
+  });
+
+  it("inferNpmUpdateType: true parses", () => {
+    const r = parseConfig(block(valid + "    inferNpmUpdateType: true\n"), registry);
+    const c = r.kind === "ok" ? r.config.classifiers.find((x) => x.classifier.id === "dependabot-safe") : undefined;
+    expect(c?.cfg).toMatchObject({ inferNpmUpdateType: true });
   });
 
   it.each([
@@ -363,6 +448,7 @@ describe("dependabot-safe config", () => {
     ["an unknown key", valid + "    surprise: true\n"],
     ["empty allowedFiles", valid.replace(`["**/package.json"]`, "[]")],
     ["a non-boolean inferDockerUpdateType", valid + "    inferDockerUpdateType: yes please\n"],
+    ["a non-boolean inferNpmUpdateType", valid + "    inferNpmUpdateType: yes please\n"],
   ])("%s is a config error", (_, body) => {
     expect(parseConfig(block(body), registry).kind).toBe("error");
   });

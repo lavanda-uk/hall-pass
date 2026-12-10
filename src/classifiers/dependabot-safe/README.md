@@ -21,7 +21,7 @@ It returns `eligible` only when **all** of these hold. Otherwise it returns `abs
 4. Every commit's **committer** is in `botLogins` or `allowedCommitters`. A commit with no GitHub login fails. Dependabot's commits are committed by `web-flow`, GitHub's signing identity.
 5. Every commit message has a parseable `updated-dependencies` block, and together they list at least one dependency.
 6. Every listed dependency:
-   - has an `update-type` in `allowedUpdateTypes` (a missing `update-type` fails, unless `inferDockerUpdateType` infers one: see below)
+   - has an `update-type` in `allowedUpdateTypes` (a missing `update-type` fails, unless `inferDockerUpdateType` or `inferNpmUpdateType` infers one: see below)
    - has a name that doesn't match `denyPackages` (globs, so `@apollo/*` works)
    - when `allowPreOneZero` is `false`, has a `dependency-version` that doesn't start with `0.` (a missing version fails)
 7. Every changed path, both ends of a rename, matches `allowedFiles` (case-sensitive).
@@ -43,6 +43,17 @@ Dependabot writes no `update-type` for Docker base-image tag updates, so by defa
 
 If inference doesn't succeed, the dependency abstains with `no update-type` as before. Rule 7 still applies, so `allowedFiles` must list the Dockerfiles (for example `**/Dockerfile`). Security updates carry the same metadata and follow the same rules.
 
+### npm updates: `inferNpmUpdateType`
+
+Dependabot often writes no `update-type` for npm updates of indirect (lockfile-only) dependencies, for example `terser 5.51.2 → 5.51.4` in a `yarn.lock`, so by default they abstain with `<name>: no update-type`. Setting `inferNpmUpdateType: true` lets the classifier infer one. It is **opt-in** (default `false`; with it off, behaviour is unchanged), **npm-only**, and **fails closed**:
+
+- It only applies when the head branch starts with `<branchPrefix>npm_and_yarn/`, and only to a dependency whose metadata has no `update-type`. A Dependabot-supplied `update-type` always wins.
+- The old and new versions come from Dependabot's own commit message: `Bumps [<name>](<url>) from <A> to <B>`, `Bumps <name> from <A> to <B>` or, for grouped updates, ``Updates `<name>` from <A> to <B>``. Scoped names such as `@backstage/cli` work. There must be exactly one distinct pair for the dependency.
+- Both versions must be strict `MAJOR.MINOR.PATCH` (an optional leading `v` is allowed). Prereleases (`1.2.3-beta.1`), build metadata (`+…`), two-part versions, downgrades and unchanged versions are not inferred.
+- The first part that grows sets the type: major, minor or patch. That type is then checked against `allowedUpdateTypes` like any other, and `allowPreOneZero`, `denyPackages`, `allowedFiles` and the behavioural deny list all still apply.
+
+If inference doesn't succeed, the dependency abstains with `no update-type` as before.
+
 ## Config
 
 ```yaml
@@ -56,6 +67,7 @@ dependabot-safe:
   denyPackages: ["@apollo/*", "graphql"]          # default []; globs
   allowedFiles: ["**/package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"]  # required
   inferDockerUpdateType: false                    # default false; Docker-only, opt-in, fails closed
+  inferNpmUpdateType: false                       # default false; npm-only, opt-in, fails closed
 ```
 
 Unknown keys are a config error.
@@ -68,11 +80,11 @@ Each dependency appears once, for example `lodash → 4.17.21 (semver-patch, dir
 
 `parseDependabotMetadata(message)` in [`metadata.ts`](metadata.ts) finds the block between a `---` line followed by `updated-dependencies:`, and the closing `...` line. It parses the block with YAML's failsafe schema, so every value stays a string and a version like `1.10` isn't read as `1.1`, then validates the entries with zod. Unknown extra keys are allowed, because Dependabot adds fields over time. It returns the dependencies or an error, and never throws.
 
-`inferDockerUpdateType(message, name)` in [`infer.ts`](infer.ts) reads the old and new Docker tags out of the commit message and returns the semver update-type, or `undefined` when it can't tell. It never throws.
+`inferDockerUpdateType(message, name)` in [`infer.ts`](infer.ts) reads the old and new Docker tags out of the commit message and returns the semver update-type, or `undefined` when it can't tell. `inferNpmUpdateType(message, name)` does the same for strict `MAJOR.MINOR.PATCH` npm versions. Neither ever throws.
 
 ## Tests
 
 - [`metadata.test.ts`](metadata.test.ts): the parser.
-- [`infer.test.ts`](infer.test.ts): Docker update-type inference.
+- [`infer.test.ts`](infer.test.ts): Docker and npm update-type inference.
 - [`dependabot-safe.test.ts`](dependabot-safe.test.ts): every rule, both eligible and abstain, plus config errors.
 - `src/runner.test.ts`: the classifier running alongside `path-category`.
