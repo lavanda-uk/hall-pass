@@ -2,7 +2,7 @@ import picomatch from "picomatch";
 import { z } from "zod";
 import { BEHAVIOURAL_DENY, sameActor } from "../../shared.js";
 import type { Classifier, PrFile, Verdict } from "../../types.js";
-import { inferDockerUpdateType } from "./infer.js";
+import { inferDockerUpdateType, inferNpmUpdateType } from "./infer.js";
 import { parseDependabotMetadata, type DependabotDependency } from "./metadata.js";
 
 export { parseDependabotMetadata } from "./metadata.js";
@@ -22,6 +22,7 @@ export const dependabotSafeConfigSchema = z.strictObject({
   denyPackages: z.array(z.string().min(1)).default([]),
   allowedFiles: z.array(z.string().min(1)).min(1),
   inferDockerUpdateType: z.boolean().default(false),
+  inferNpmUpdateType: z.boolean().default(false),
 });
 
 export type DependabotSafeConfig = z.infer<typeof dependabotSafeConfigSchema>;
@@ -40,15 +41,17 @@ function pathsOf(f: PrFile): string[] {
 /** A dependency, marked when hall-pass inferred its update-type rather than Dependabot supplying it. */
 type Dependency = DependabotDependency & { inferred?: boolean };
 
+type Infer = (message: string, name: string) => string | undefined;
+
 /**
- * Fill in a missing update-type from the commit message's old and new tags.
- * Docker updates only: Dependabot supplies no update-type for Docker tags.
+ * Fill in a missing update-type from the commit message's old and new
+ * versions, with the ecosystem's `infer` (Docker tags, or npm semver).
  * A supplied update-type always wins.
  */
-function withInferredTypes(deps: DependabotDependency[], message: string): Dependency[] {
+function withInferredTypes(deps: DependabotDependency[], message: string, infer: Infer): Dependency[] {
   return deps.map((d) => {
     if (d.updateType !== undefined) return d;
-    const updateType = inferDockerUpdateType(message, d.name);
+    const updateType = infer(message, d.name);
     return updateType === undefined ? d : { ...d, updateType, inferred: true };
   });
 }
@@ -77,7 +80,12 @@ export const dependabotSafe: Classifier<DependabotSafeConfig> = {
 
     // 3–5. Every commit is Dependabot's, and carries its metadata.
     const deps: Dependency[] = [];
-    const inferTypes = cfg.inferDockerUpdateType && ctx.headRef.startsWith(`${cfg.branchPrefix}docker/`);
+    const infer: Infer | undefined =
+      cfg.inferDockerUpdateType && ctx.headRef.startsWith(`${cfg.branchPrefix}docker/`)
+        ? inferDockerUpdateType
+        : cfg.inferNpmUpdateType && ctx.headRef.startsWith(`${cfg.branchPrefix}npm_and_yarn/`)
+          ? inferNpmUpdateType
+          : undefined;
     if (ctx.commits.length === 0) reasons.push("no commits");
     for (const c of ctx.commits) {
       if (c.authorLogin === null) reasons.push(`commit ${short(c.sha)}: author has no GitHub login`);
@@ -87,7 +95,7 @@ export const dependabotSafe: Classifier<DependabotSafeConfig> = {
 
       const meta = parseDependabotMetadata(c.message);
       if (!meta.ok) reasons.push(`commit ${short(c.sha)}: ${meta.error}`);
-      else deps.push(...(inferTypes ? withInferredTypes(meta.dependencies, c.message) : meta.dependencies));
+      else deps.push(...(infer ? withInferredTypes(meta.dependencies, c.message, infer) : meta.dependencies));
     }
     if (ctx.commits.length > 0 && deps.length === 0 && !reasons.some((r) => r.includes("updated-dependencies") || r.includes("metadata"))) {
       reasons.push("metadata lists no dependencies");
